@@ -1,0 +1,70 @@
+"""Talking to the controller over the local network (tinytuya, Tuya protocol 3.5)."""
+import logging
+import os
+import threading
+
+from . import protocol
+
+log = logging.getLogger("maglight.device")
+
+
+class Device:
+    def __init__(self):
+        self.dev_id = os.environ.get("DEVICE_ID", "").strip()
+        self.key = os.environ.get("DEVICE_KEY", "").strip()
+        self.ip = os.environ.get("DEVICE_IP", "").strip()
+        self.version = float(os.environ.get("DEVICE_VERSION", "3.5"))
+        self.fake = os.environ.get("MAGLIGHT_FAKE", "") == "1"
+        self.lock = threading.Lock()
+        self.sent = []          # recent commands (for the UI / tests)
+
+    @property
+    def configured(self):
+        return self.fake or bool(self.dev_id and self.key and self.ip)
+
+    def _device(self):
+        import tinytuya
+        d = tinytuya.Device(self.dev_id, self.ip, self.key, version=self.version)
+        d.set_socketTimeout(5)
+        d.set_socketRetryLimit(2)
+        return d
+
+    def _set(self, dp, value):
+        self.sent = (self.sent + [(dp, value)])[-20:]
+        if self.fake:
+            log.info("FAKE send dp %s = %s", dp, value)
+            return {"dps": {str(dp): value}}
+        if not self.configured:
+            raise RuntimeError("Device not configured: set DEVICE_ID, DEVICE_KEY and DEVICE_IP")
+        with self.lock:
+            r = self._device().set_value(dp, value)
+        if isinstance(r, dict) and r.get("Error"):
+            raise RuntimeError(f"Controller error: {r.get('Error')} ({r.get('Err')})")
+        return r
+
+    def send_command(self, cmd_hex, power_on=True):
+        if power_on:
+            self._set(20, True)
+        return self._set(101, protocol.to_raw(cmd_hex))
+
+    def play(self, pattern):
+        cmd = protocol.scene_cmd(pattern)
+        self.send_command(cmd)
+        return cmd
+
+    def power(self, on):
+        return self._set(20, bool(on))
+
+    def status(self):
+        if self.fake:
+            return {"online": True, "fake": True, "dps": {"20": True}}
+        if not self.configured:
+            return {"online": False, "error": "not configured"}
+        try:
+            with self.lock:
+                r = self._device().status()
+        except Exception as e:  # noqa: BLE001
+            return {"online": False, "error": str(e)}
+        if not r or "Error" in r:
+            return {"online": False, "error": (r or {}).get("Error", "no response")}
+        return {"online": True, "dps": r.get("dps", {})}

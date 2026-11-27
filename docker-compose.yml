@@ -1,0 +1,31 @@
+services:
+  maglight-studio:
+    build: .
+    container_name: maglight-studio
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    volumes:
+      # Pattern library lives here. Put DEFAULT-DB-05.db in ./data before the
+      # first start to import the Magnificent app's 1,557 patterns automatically.
+      - ./data:/data
+      # Your Home Assistant config folder (the one with configuration.yaml).
+      # Remove this line if HA runs elsewhere; you can still download the files.
+      - /path/to/homeassistant/config:/ha-config
+    # Controller connection settings (DEVICE_ID, DEVICE_KEY, DEVICE_IP, DEVICE_VERSION).
+    # Copy .env.sample to .env and fill in your local key.
+    env_file:
+      - .env
+    environment:
+      # Home Assistant export
+      HA_CONFIG_DIR: "/ha-config"
+      # Optional: lets the tool reload HA after writing (no restart needed).
+      # Create a long-lived token in HA: your profile > Security > Long-lived access tokens.
+      HA_URL: "http://192.168.x.x:8123"
+      HA_TOKEN: ""
+      # Entity ids from Tuya Local (Settings > Devices & services > Tuya Local > your lights)
+      HA_SAVED_PATTERN_ENTITY: "select.magnificent_lights_saved_pattern"
+      HA_RELOAD_ENTITY: "light.magnificent_lights"
+
+      # Set to "1" to try the UI without talking to the controller
+      MAGLIGHT_FAKE: "0"

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maglight Studio</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M3 17 16 6l13 11' fill='none' stroke='%23f4b860' stroke-width='3' stroke-linecap='round'/><circle cx='16' cy='6' r='3' fill='%23ffe3a8'/></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1 class="brand">Maglight Studio</h1>
+  <div class="bar-right">
+    <span id="devStatus" class="pill" title="Controller status">Checking lights…</span>
+    <div class="seg" role="group" aria-label="Power">
+      <button id="powerOn" class="ghost">On</button>
+      <button id="powerOff" class="ghost">Off</button>
+    </div>
+    <button id="openHA" class="ghost">Home Assistant</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="library" aria-label="Pattern library">
+    <div class="lib-tools">
+      <input id="search" type="search" placeholder="Search patterns" aria-label="Search patterns">
+      <button id="newPattern" class="primary">New pattern</button>
+    </div>
+    <div id="folders" class="folders"></div>
+  </aside>
+
+  <section class="editor" aria-label="Pattern editor">
+    <div class="stage">
+      <canvas id="house" aria-label="Animated preview of the pattern on a roofline"></canvas>
+      <p class="stage-note">On-screen preview approximates the controller's effect.</p>
+    </div>
+
+    <div id="emptyEditor" class="empty">
+      <p>Pick a pattern from the library to edit it, or start a new one.</p>
+    </div>
+
+    <form id="form" class="form" hidden autocomplete="off">
+      <div class="title-row">
+        <input id="name" class="name" aria-label="Pattern name" placeholder="Pattern name">
+        <span id="dirty" class="dirty" hidden>Unsaved changes</span>
+      </div>
+
+      <div class="grid">
+        <label>Folder
+          <input id="folder" list="folderList" placeholder="My patterns">
+          <datalist id="folderList"></datalist>
+        </label>
+        <label>Effect
+          <select id="effect"></select>
+        </label>
+        <label id="dirWrap">Direction
+          <select id="direction"></select>
+        </label>
+        <label>Speed <output id="speedOut"></output>
+          <input id="speed" type="range" min="1" max="10" step="1">
+        </label>
+        <label>Brightness <output id="briOut"></output>
+          <input id="brightness" type="range" min="0" max="255" step="1">
+        </label>
+        <label class="bg">Background
+          <span class="bg-row">
+            <input id="bgColor" type="color" aria-label="Background colour">
+            <input id="bgWhite" type="range" min="0" max="255" aria-label="Background white">
+            <output id="bgWhiteOut"></output>
+          </span>
+        </label>
+      </div>
+
+      <fieldset class="colors">
+        <legend>Colours <span id="colorCount" class="muted"></span></legend>
+        <div id="swatches" class="swatches"></div>
+        <div id="colorEdit" class="color-edit" hidden>
+          <label>Colour <input id="cColor" type="color"></label>
+          <label>White channel <output id="cWhiteOut"></output><input id="cWhite" type="range" min="0" max="255"></label>
+          <label>Brightness <output id="cBriOut"></output><input id="cBri" type="range" min="0" max="255"></label>
+          <div class="color-edit-actions">
+            <button type="button" id="cLeft" class="ghost" aria-label="Move colour left">Move left</button>
+            <button type="button" id="cRight" class="ghost" aria-label="Move colour right">Move right</button>
+            <button type="button" id="cDelete" class="ghost danger">Remove colour</button>
+          </div>
+        </div>
+      </fieldset>
+
+      <label class="check"><input id="export" type="checkbox"> Include in Home Assistant export</label>
+
+      <div class="actions">
+        <button type="button" id="tryHouse" class="primary">Try on house</button>
+        <button type="submit" id="save">Save</button>
+        <button type="button" id="saveCopy" class="ghost">Save as copy</button>
+        <button type="button" id="delete" class="ghost danger">Delete</button>
+      </div>
+      <details class="cmd"><summary>Controller command</summary><code id="cmdHex"></code></details>
+    </form>
+  </section>
+</main>
+
+<dialog id="haDialog" aria-labelledby="haTitle">
+  <form method="dialog" class="dialog">
+    <h2 id="haTitle">Home Assistant</h2>
+    <p id="haSummary"></p>
+    <ul id="haFolders" class="ha-folders"></ul>
+    <p id="haWhere" class="muted"></p>
+    <div id="haResult" class="ha-result" hidden></div>
+    <div class="actions">
+      <button type="button" id="haWrite" class="primary">Write to Home Assistant</button>
+      <a id="dlTuya" class="button ghost" href="/api/ha/files/tuya_local.yaml">Download Tuya Local file</a>
+      <a id="dlPkg" class="button ghost" href="/api/ha/files/package.yaml">Download package file</a>
+      <button value="close" class="ghost">Close</button>
+    </div>
+    <hr>
+    <h3>Import the app's library</h3>
+    <p class="muted">Adds patterns from the Magnificent app's <code>DEFAULT-DB-05.db</code>. Patterns already imported are skipped.</p>
+    <div class="actions"><input id="importFile" type="file" accept=".db"><button type="button" id="importBtn" class="ghost">Import</button></div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="/static/preview.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
