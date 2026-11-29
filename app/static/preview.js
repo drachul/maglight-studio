@@ -1,5 +1,5 @@
 /* On-screen approximation of the controller's effects, drawn on a roofline at dusk.
-   The real firmware's maths isn't known; these mimic what each effect looks like. */
+   The effect models below were matched to camera captures of a real controller. */
 (function () {
   const N = 96;                                   // bulbs drawn along the eaves
   const WARM = [255, 236, 205];                    // tint used for the dedicated white channel
@@ -127,25 +127,47 @@
     conifer(70, 150, 38); conifer(110, 105, 28); conifer(950, 130, 34);
   }
 
-  // position along the run for directional effects (0..N)
-  function dirPos(i, dir, t, rate) {
+  // ---- effect model, measured from camera captures of the real controller ----
+  // Everything runs on one clock: a "tick" of (11 - speed) x 0.05 s (0.5 s at speed 1,
+  // 0.05 s at speed 10). Moving effects advance exactly one bulb per tick. Along the
+  // string the colours of a moving pattern run in reverse list order, so each bulb shows
+  // colour 1, then 2, then 3 as the pattern passes it.
+  const FADE = 26;                                 // ticks per colour for the fading effects
+  const tickSeconds = sp => (11 - clamp(sp || 5, 1, 10)) * 0.05;
+  const MOVING = new Set([3, 4, 5, 6, 9, 10, 13, 18, 24, 25, 26]);   // effects that sweep in from the start
+
+  // Where bulb i sits on the effect's path, and how long the path is (ticks per pass).
+  function path(i, dir, k) {
     const mid = (N - 1) / 2, d = Math.abs(i - mid);
     switch (dir) {
-      case 1: return N - 1 - i;                    // left
-      case 2: return d;                            // middle to sides
-      case 3: return mid - d;                      // sides to middle
-      case 4: return Math.floor(t * rate / 4) % 2 ? mid - d : d;   // out-in, alternating
-      default: return i;                           // right
+      case 1: return { pos: N - 1 - i, len: N };                       // left
+      case 2: return { pos: d, len: N / 2 };                           // middle to sides
+      case 3: return { pos: mid - d, len: N / 2 };                     // sides to middle
+      case 4: return { pos: Math.floor(k / (N / 2)) % 2 ? d : mid - d, len: N / 2 };   // out-in: alternates each pass
+      default: return { pos: i, len: N };                              // right
     }
+  }
+  const tri = x => 1 - Math.abs(2 * frac(x) - 1);                     // 0..1..0 triangle wave
+
+  // Stack-style fill of a run of S bulbs: dots travel from the start and pile up at the end.
+  function stackFill(p, k, S, cols, bg, comet) {
+    const total = S * (S + 1) / 2, cycle = total + 2 * S;              // fill, hold, then dark
+    const c = Math.floor(k / cycle), kk = k - c * cycle, col = cols[c % cols.length];
+    if (kk >= total) return kk < total + S ? col : bg;
+    // which dot is moving: dot j starts after sum_{m<j}(S-m) ticks
+    const j = Math.floor(((2 * S + 1) - Math.sqrt((2 * S + 1) ** 2 - 8 * kk)) / 2);
+    const head = kk - (j * S - j * (j - 1) / 2);
+    if (p >= S - j) return col;                                         // already stacked
+    const d = head - p;
+    if (d >= 0 && d < comet) return scale(col, 1 - d / comet);
+    return bg;
   }
 
   function frameColors(p, t) {
     const cols = (p.colors && p.colors.length ? p.colors : [[255, 255, 255, 0, 255]]).map(toRGB);
     const n = cols.length;
     const bg = toRGB([...(p.bg || [0, 0, 0, 0]), 255]);
-    const sp = clamp(p.speed || 5, 1, 10);
-    const rate = 0.25 + sp * 0.35;                 // cycles per second-ish
-    const vel = 2 + sp * 4;                        // bulbs per second
+    const k = t / tickSeconds(p.speed), ki = Math.floor(k);
     const gk = (p.brightness ?? 255) / 255;
     const dir = p.direction || 0;
     const pick = x => cols[((Math.floor(x) % n) + n) % n];
@@ -153,59 +175,95 @@
     const out = new Array(N);
 
     for (let i = 0; i < N; i++) {
-      const pos = dirPos(i, dir, t, rate);
+      const { pos, len } = path(i, dir, k);
+      const u = k - pos, ui = Math.floor(u);                            // ticks since the pattern reached this bulb
       let c;
+      if (MOVING.has(p.effect) && u < 0) { out[i] = scale(bg, gk); continue; }
       switch (p.effect) {
-        case 0:  c = pick(i); break;                                            // Pectrum: static repeat
-        case 1: { const k = 0.5 - 0.5 * Math.cos(t * rate * Math.PI);           // Breathing
-                  c = scale(pick(t * rate / 2), k); break; }
-        case 2:  c = smooth(t * rate / 2); break;                               // Gradual: whole run fades
-        case 3:  c = pick((pos - t * vel) / 3); break;                          // Chase
-        case 4: { const b = Math.floor((pos - t * vel) / 3);                    // Marquee: blocks with gaps
-                  c = ((b % 2) + 2) % 2 ? bg : pick(b / 2); break; }
-        case 5:  c = smooth((pos - t * vel) / 6); break;                        // Flowing
-        case 6: { const head = frac(t * vel / N) * N;                          // Around: one group circling
-                  const d = ((pos - head) % N + N) % N;
-                  c = d < N / 4 ? pick(d / 3) : bg; break; }
-        case 7: { const slot = Math.floor(t * rate * 2 + hash(i, 1) * 10);       // Star: twinkles
-                  const on = hash(i, slot) > 0.85, fade = 1 - frac(t * rate * 2 + hash(i, 1) * 10);
-                  c = on ? mix(bg, pick(hash(i, slot + 7) * n), fade) : bg; break; }
-        case 8: { const filled = frac(t * rate / 6) * N * 1.15;                  // Stack: fills up
-                  c = i < filled ? pick(Math.floor(t * rate / 6)) : bg; break; }
-        case 9: { const head = frac(t * vel / N) * N, d = ((head - pos) % N + N) % N;   // Ghost: comet
-                  c = d < 14 ? scale(pick(t * vel / N), Math.pow(1 - d / 14, 2)) : bg; break; }
-        case 10: { const head = frac(t * vel / N) * N, d = pos - head;           // Pacman: eats the dots
-                   c = d >= 0 && d < 2 ? [255, 215, 0] : d > 0 && Math.floor(pos) % 4 === 0 ? pick(pos / 4) : bg; break; }
-        case 11: { const k = 0.5 + 0.5 * Math.sin(i / 5 - t * rate * 3);         // Undulation: waves
-                   c = scale(pick(i / 12 - t * rate / 3), 0.15 + 0.85 * k); break; }
-        case 12: { let k = 0;                                                     // Multi Pulse
-                   for (let j = 0; j < 3; j++) { const c0 = (j + 0.5) * N / 3, r = frac(t * rate / 2 + j / 3) * N / 6;
-                     k = Math.max(k, 1 - Math.min(1, Math.abs(Math.abs(i - c0) - r) / 2.5)); }
-                   c = mix(bg, pick(t * rate / 2), k); break; }
-        case 13: { const grow = frac(t * rate / 5) * (N / 2 + 6);                // Expanse: grows from the middle
-                   c = Math.abs(i - (N - 1) / 2) < grow ? pick(Math.floor(t * rate / 5)) : bg; break; }
-        case 14: c = smooth(i / (N / n) - t * rate / 8); break;                  // Gradient
-        case 15: { const cpos = (0.5 + 0.45 * Math.sin(t * rate)) * N;           // Spotlight
-                   const k = Math.max(0.15, 1 - Math.abs(i - cpos) / 9); c = scale(pick(i), k); break; }
-        case 16: c = scale(pick(i), 0.35 + 0.65 * hash(i, Math.floor(t * (6 + sp * 2)))); break;   // Flicker
-        case 17: { const slot = Math.floor(t * (2 + sp));                         // Glitch
-                   const seg = Math.floor(i / 8); c = hash(seg, slot) > 0.75 ? pick(hash(seg, slot + 3) * n) : pick(i); break; }
-        case 18: { let k = 0, col = bg;                                           // Fireworks
-                   for (let j = 0; j < 3; j++) { const slot = Math.floor(t * rate / 2 + j / 3);
-                     const ctr = hash(j, slot) * N, age = frac(t * rate / 2 + j / 3), d = Math.abs(i - ctr);
-                     const kk = Math.max(0, 1 - Math.abs(d - age * 12) / 2.5) * (1 - age);
-                     if (kk > k) { k = kk; col = pick(hash(slot, j + 9) * n); } }
-                   c = mix(bg, col, k); break; }
-        case 19: c = pick(i + 3 * Math.sin(t * rate * 1.5)); break;              // Sway
-        case 20: { const sp2 = (window.MAGLIGHT_SPACING || {})[dir] || { on: 1, off: 1 };   // IsoFade
-                   const grp = sp2.on + sp2.off, inOn = i % grp < sp2.on, g = Math.floor(i / grp);
-                   const k = 0.5 + 0.5 * Math.cos(t * rate * Math.PI + (g % 2) * Math.PI);
-                   c = inOn ? scale(pick(g), k) : bg; break; }
-        case 24: c = smooth(pos / 8 - t * rate); break;                           // Roll
-        case 25: { const grow = frac(t * rate / 5) * (N / 2 + 6);                 // Extend: grows from the ends
-                   c = Math.min(i, N - 1 - i) < grow ? pick(Math.floor(t * rate / 5)) : bg; break; }
-        case 26: { const f = hash(i, Math.floor(t * (8 + sp))) * 0.6 + 0.4;       // Flame
-                   c = scale(mix(pick(i / 4), [255, 120, 20], 0.25 * hash(i, 3)), f); break; }
+        case 0: c = pick(i); break;                                     // Pectrum: colours repeat bulb by bulb
+        case 1: c = scale(pick(k / FADE), Math.sin(Math.PI * frac(k / FADE))); break;   // Breathing: whole run, one colour at a time
+        case 2: c = smooth(k / FADE); break;                            // Gradual: whole run crossfades
+        case 3: c = pick(-ui); break;                                   // Chase: one bulb per colour, moving
+        case 4: { const m = ((ui % 5) + 5) % 5;                         // Marquee: chase with every 5th bulb dark
+                  c = m === 4 ? bg : pick(-ui); break; }
+        case 5: { const m = ((ui % (2 * n)) + 2 * n) % (2 * n);        // Flowing: n coloured bulbs, n dark
+                  c = m < n ? pick(-m) : bg; break; }
+        case 6: c = pick(-Math.floor(u / len)); break;                  // Around: colour wipes the whole run, then the next
+        case 7: { const ph = hash(i, 5) * 3, slot = Math.floor((k + ph) / 3), age = frac((k + ph) / 3);   // Star: brief twinkles
+                  c = hash(i, slot) > 0.975 ? mix(bg, pick(hash(slot, i) * n), 1 - age * 0.7) : bg; break; }
+        case 8: c = stackFill(i, k, N, cols, bg, 5); break;            // Stack: dots run the whole length and pile up
+        case 9: {                                                       // Ghost: one comet per pass
+                  const L = n + 4, heads = dir === 4 ? [k % N, N - 1 - (k % N)] : [k % N];
+                  const pp = dir === 4 ? i : pos;
+                  c = bg;
+                  if (dir === 2 || dir === 3) { if (k % N >= len) break; }   // half-length passes leave a gap
+                  for (const h of heads) {
+                    const d = (h === heads[0] ? h - pp : pp - h);
+                    if (d >= 0 && d < L) c = d < n ? pick(d) : scale(pick(n - 1), 1 - (d - n + 1) / (L - n + 1));
+                  }
+                  break; }
+        case 10: c = stackFill(((pos % 15) + 15) % 15, k, 15, cols, bg, 1); break;    // Pacman: stack in 15-bulb runs
+        case 11: { const dip = 0.55 + 0.45 * Math.cos(Math.PI * tri(k / FADE));      // Undulation (approximate)
+                   const drift = 0.5 * (1 + Math.sin(i / 6 - k / FADE * Math.PI));
+                   c = scale(mix(pick(i), pick(i + 1), 0.6 * drift * drift), 1 - 0.5 * (1 - dip)); break; }
+        case 12: {                                                      // Multi Pulse: a random bulb glows up, starts to fade,
+                   // cuts to background, blinks back on once, then goes back to background.
+                   // Each bulb keeps its own colour from the list, repeating along the string.
+                   const SLOT = 40, ph = hash(i, 21) * SLOT, slot = Math.floor((k + ph) / SLOT), age = (k + ph) - slot * SLOT;
+                   const UP = 8, DOWN = 4, LOW = 0.5;                     // ticks up, ticks fading, level when it cuts out
+                   const col = pick(i);
+                   c = bg;
+                   if (hash(i, slot + 300) < 0.35) {
+                     if (age < UP) c = mix(bg, col, age / UP);                          // glow up
+                     else if (age < UP + DOWN) c = mix(bg, col, 1 - (1 - LOW) * (age - UP) / DOWN);   // start to glow down
+                     else if (age >= UP + DOWN + 1 && age < UP + DOWN + 2) c = mix(bg, col, LOW);      // off one tick, back on one tick
+                   }
+                   break; }
+        case 13: { const f = frac(u / 15);                              // Expanse: 15-bulb blocks, bright front, fading tail
+                   c = scale(pick(-Math.floor(u / 15)), 1 - 0.75 * f); break; }
+        case 14: c = smooth((i % n) + k / 24); break;                   // Gradient: every bulb steps to the next colour
+        case 15: { c = bg;                                              // Spotlight: short one-colour bursts
+                   const slot = Math.floor(k / 2), cell = Math.floor(i / 12);
+                   if (hash(cell, slot) > 0.95) {
+                     const a = cell * 12 + Math.floor(hash(cell, slot + 1) * 6), l = 3 + Math.floor(hash(cell, slot + 2) * 6);
+                     if (i >= a && i < a + l) c = pick(hash(slot, cell) * n);
+                   }
+                   break; }
+        case 16: c = ki % 2 ? bg : pick(ki / 2); break;                 // Flicker: whole run, colour / off / next colour
+        case 17: { c = bg;                                              // Glitch: brief streaks of mixed colours
+                   const slot = Math.floor(k / 2), cell = Math.floor(i / 8);
+                   if (hash(cell, slot + 50) > 0.92) {
+                     const a = cell * 8 + Math.floor(hash(cell, slot + 51) * 4), l = 3 + Math.floor(hash(cell, slot + 52) * 4);
+                     if (i >= a && i < a + l) c = smooth(hash(slot, cell) * n + (i - a) / 2);
+                   }
+                   break; }
+        case 18: { c = bg;                                              // Fireworks: a rocket runs, then bursts
+                   for (let cell = Math.floor(pos / 40) - 1; cell <= Math.floor(pos / 40); cell++) {
+                     const ph = hash(cell, 7) * 50, slot = Math.floor((k + ph) / 50), age = (k + ph) - slot * 50;
+                     const fly = 18 + Math.floor(hash(cell, slot) * 16), x0 = cell * 40, col = pick(hash(slot, cell + 3) * n);
+                     if (age < fly) {                                    // rocket with a short tail
+                       const d = x0 + age - pos;
+                       if (d >= 0 && d < 3) c = scale(col, 1 - d / 3);
+                     } else {                                            // burst spreading both ways
+                       const a = age - fly, r = Math.min(6, a * 0.7), fade = Math.max(0, 1 - a / 22);
+                       const dd = Math.abs(pos - (x0 + fly));
+                       if (dd <= r && fade > 0) c = mix(c, pick(hash(Math.floor(pos), slot) * n), fade * (1 - 0.4 * dd / 6));
+                     }
+                   }
+                   break; }
+        case 19: { const S = 30, seg = Math.floor(i / S), q = i % S, w = 6;   // Sway: a short band bounces back and forth
+                   const b = tri(k / (2 * (S - w))) * (S - w), qq = seg % 2 ? S - 1 - q : q, d = qq - b;
+                   c = d >= 0 && d < w ? smooth(d / w * n) : bg; break; }
+        case 20: { const sp2 = (window.MAGLIGHT_SPACING || {})[dir] || { on: 1, off: 1 };   // IsoFade: lit bulbs fade together
+                   const grp = sp2.on + sp2.off, inOn = i % grp < sp2.on;
+                   const lit = Math.floor(i / grp) * sp2.on + (i % grp);
+                   c = inOn ? scale(pick(-lit), 0.5 + 0.5 * Math.cos(2 * Math.PI * k / FADE)) : bg; break; }
+        case 24: c = smooth(-u / 6); break;                             // Roll: smooth rainbow moving, 6 bulbs per colour
+        case 25: c = pick(-Math.floor(u / 10)); break;                  // Extend: 10-bulb solid blocks moving
+        case 26: { const x = u / 4, a = Math.floor(x);                  // Flame: moving warm noise with flicker
+                   const v = hash(a, 11) + (hash(a + 1, 11) - hash(a, 11)) * frac(x);
+                   const f = hash(i, Math.floor(k / 2) + 99);
+                   c = scale(smooth(Math.pow(v, 3.5) * (n - 0.01)), f < 0.12 ? 0.15 : 0.6 + 0.4 * f); break; }
         default: c = pick(i);
       }
       out[i] = scale(c, gk);
@@ -243,7 +301,13 @@
       b.setTransform(dpr * this.k, 0, 0, dpr * this.k, dpr * this.ox, dpr * this.oy);
       drawScene(b);
     }
-    set(pattern) { this.pattern = pattern; }
+    set(pattern) {
+      // restart the effect (so sweeps start from the first bulb) when the look changes,
+      // but not for speed or brightness tweaks
+      const key = p => p ? JSON.stringify([p.effect, p.direction, p.colors, p.bg]) : "";
+      if (key(pattern) !== key(this.pattern)) this.start = performance.now();
+      this.pattern = pattern;
+    }
     draw(t) {
       const { ctx } = this;
       if (!this.w || !this.bg) return;
@@ -251,7 +315,7 @@
       ctx.globalCompositeOperation = "source-over";
       ctx.drawImage(this.bg, 0, 0);
       if (!this.pattern) return;
-      const cols = frameColors(this.pattern, this.reduced ? 0 : t);
+      const cols = frameColors(this.pattern, this.reduced ? (2 * N + 7) * tickSeconds(this.pattern.speed) : t);
       ctx.setTransform(this.dpr * this.k, 0, 0, this.dpr * this.k, this.dpr * this.ox, this.dpr * this.oy);
       ctx.globalCompositeOperation = "lighter";
       this.pts.forEach(([x, y], i) => {
@@ -273,5 +337,5 @@
     }
   }
 
-  window.MaglightPreview = { HousePreview, toRGB, frameColors };
+  window.MaglightPreview = { HousePreview, toRGB, frameColors, tickSeconds, N };
 })();
