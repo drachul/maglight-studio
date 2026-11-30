@@ -57,6 +57,7 @@ async function readSettings(quiet = false) {
     const s = await api("GET", "/api/device/settings");
     control.settings = s;
     renderInfo(s);
+    document.dispatchEvent(new CustomEvent("controller-settings", { detail: s }));
     if (s.online) {
       showPower(s.power);
       $("#gBri").value = s.brightness; $("#gSpeed").value = Math.max(1, Math.min(10, s.speed || 5));

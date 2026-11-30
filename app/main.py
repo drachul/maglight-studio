@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -33,6 +34,18 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 def _err(e):
     raise HTTPException(status_code=400, detail=str(e))
+
+
+# What Studio last sent to the lights, so the preview can start from it on load
+# (the controller can't report its current effect or colours).
+def _remember(kind, **data):
+    lamps.set_setting("last_sent", {"kind": kind, "at": time.time(), **data})
+
+
+def _remember_pattern(body):
+    p = protocol.normalise(body)
+    p.update({k: body[k] for k in ("id", "name", "folder") if body.get(k) is not None})
+    _remember("pattern", pattern=p)
 
 
 # ---------------- meta ----------------
@@ -155,6 +168,7 @@ def play(body: dict = Body(...)):
         cmd = dev.play(body)
     except (ValueError, RuntimeError) as e:
         _err(e)
+    _remember_pattern(body)
     return {"ok": True, "hex": cmd}
 
 
@@ -225,9 +239,11 @@ def device_color(body: dict = Body(...)):
     """Whole strip in one solid colour: {"color": [r, g, b, w]}."""
     c = (list(body.get("color") or []) + [0, 0, 0, 0])[:4]
     try:
-        dev.send_command(protocol.rgbw_cmd(*[protocol.clamp(x, 0, 255) for x in c]))
-    except RuntimeError as e:
+        c = [protocol.clamp(x, 0, 255) for x in c]
+        dev.send_command(protocol.rgbw_cmd(*c))
+    except (RuntimeError, TypeError, ValueError) as e:
         _err(e)
+    _remember("solid", color=c + [255])
     return {"ok": True}
 
 
@@ -282,7 +298,18 @@ def lamps_set(body: dict = Body(...)):
     if not items:
         _err("no bulbs given")
     cmds = ([protocol.enter_custom_cmd()] if body.get("enter") else []) + protocol.lamps_cmds(items)
-    return _send(*cmds, gap=0.15)
+    out = _send(*cmds, gap=0.15)
+    # patch the remembered layout (or start one from all-off) with the changed bulbs
+    last = lamps.get_setting("last_sent") or {}
+    colors = last.get("colors") if last.get("kind") == "layout" else None
+    colors = colors or [[0, 0, 0, 0, 255]] * lamps.get_setting("lamp_count", 150)
+    colors = list(colors)
+    for i, c in items:
+        if 0 <= i < protocol.MAX_LAMPS:
+            colors += [[0, 0, 0, 0, 255]] * (i + 1 - len(colors))
+            colors[i] = c
+    _remember("layout", colors=colors)
+    return out
 
 
 @app.post("/api/lamps/show")
@@ -293,7 +320,33 @@ def lamps_show(body: dict = Body(...)):
     if not colors:
         _err("no bulbs given")
     cmds = [protocol.enter_custom_cmd(), *protocol.layout_cmds(colors, save=bool(body.get("store")))]
-    return _send(*cmds)
+    out = _send(*cmds)
+    _remember("layout", colors=colors, name=body.get("name"))
+    return out
+
+
+@app.get("/api/device/current")
+def device_current():
+    """Best guess at what the lights are showing: whichever is newer of what Studio last
+    sent and the pattern last chosen in Home Assistant's 'Saved pattern' select."""
+    studio = lamps.get_setting("last_sent")
+    if studio:
+        studio = {**studio, "source": "studio"}
+    ha_pick = None
+    st = ha.saved_pattern_state()
+    if st:
+        match = next((p for label, _f, _n, p in ha_export.labels_for(lib.list(exported=True))
+                      if label == st["label"]), None)
+        if match is None and " / " in st["label"]:     # export list changed since: match by folder/name
+            folder, name = st["label"].split(" / ", 1)
+            match = next((p for p in lib.list(folder=folder) if p["name"] == name), None)
+        if match:
+            ha_pick = {"kind": "pattern", "at": st["at"], "source": "home_assistant", "label": st["label"],
+                       "pattern": {**protocol.normalise(match),
+                                   **{k: match[k] for k in ("id", "name", "folder")}}}
+    options = [x for x in (studio, ha_pick) if x]
+    current = max(options, key=lambda x: x["at"]) if options else None
+    return {"current": current, "ha_checked": bool(ha.url and ha.token), "ha_found": bool(ha_pick)}
 
 
 @app.get("/api/lamps/groups")

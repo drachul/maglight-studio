@@ -168,6 +168,25 @@ class HAExporter:
         return (os.path.join(self.config_dir, "custom_components", "tuya_local", "devices", TUYA_LOCAL_FILE),
                 os.path.join(self.config_dir, "packages", PACKAGE_FILE))
 
+    def saved_pattern_state(self, timeout=3):
+        """The 'Saved pattern' select's current option and when it last changed, or None.
+        Tuya Local keeps the last option chosen in HA (the controller never reports dp 101)."""
+        if not (self.url and self.token):
+            return None
+        import httpx
+        from datetime import datetime
+        try:
+            r = httpx.get(f"{self.url}/api/states/{self.saved_entity}", timeout=timeout,
+                          headers={"Authorization": f"Bearer {self.token}"})
+            r.raise_for_status()
+            d = r.json()
+            if d.get("state") in (None, "", "unknown", "unavailable"):
+                return None
+            at = datetime.fromisoformat(d["last_changed"].replace("Z", "+00:00")).timestamp()
+            return {"label": d["state"], "at": at}
+        except Exception:  # noqa: BLE001
+            return None
+
     def info(self):
         tl, pkg = self.paths() if self.config_dir else ("", "")
         return {"can_write": self.can_write, "can_reload": self.can_reload,

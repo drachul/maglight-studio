@@ -164,6 +164,10 @@
   }
 
   function frameColors(p, t) {
+    if (p.lamps) {                                    // fixed per-bulb colours, stretched over the roofline
+      const gk = (p.brightness ?? 255) / 255, L = p.lamps.length;
+      return Array.from({ length: N }, (_, i) => scale(toRGB(p.lamps[Math.min(L - 1, Math.floor(i * L / N))]), gk));
+    }
     const cols = (p.colors && p.colors.length ? p.colors : [[255, 255, 255, 0, 255]]).map(toRGB);
     const n = cols.length;
     const bg = toRGB([...(p.bg || [0, 0, 0, 0]), 255]);
@@ -304,7 +308,7 @@
     set(pattern) {
       // restart the effect (so sweeps start from the first bulb) when the look changes,
       // but not for speed or brightness tweaks
-      const key = p => p ? JSON.stringify([p.effect, p.direction, p.colors, p.bg]) : "";
+      const key = p => p ? JSON.stringify([p.effect, p.direction, p.colors, p.bg, p.lamps]) : "";
       if (key(pattern) !== key(this.pattern)) this.start = performance.now();
       this.pattern = pattern;
     }

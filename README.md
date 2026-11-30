@@ -15,7 +15,10 @@ The UI has three tabs:
   same colour), colour them, blend across a selection, undo/redo. Save selections as named **groups**, and
   every bulb's colour as named **layouts**. **Live** sends each change straight away; a layout can also be
   stored on the controller so it survives a power cycle.
-- **Patterns:** the pattern library and editor described below.
+- **Patterns:** the pattern library and editor described below. On load, the roofline preview shows what
+  the lights are probably doing. The controller can't report its current effect, so this is whichever is
+  newer: what Studio last sent, or the pattern last chosen in Home Assistant's Saved pattern select (needs
+  `HA_URL` + `HA_TOKEN`). Power, brightness and speed come live from the controller.
 
 Pattern features:
 

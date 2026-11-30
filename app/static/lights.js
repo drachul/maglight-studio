@@ -181,7 +181,8 @@ async function sendAll(store = false) {
   if (store && !confirm(`Store this layout (${plural(L.count, "bulb")}) on the controller?`)) return;
   btn.disabled = true; btn.textContent = "Sending…";
   try {
-    await api("POST", "/api/lamps/show", { colors: L.colors, store });
+    const named = L.layoutId && !L.dirty ? (L.layouts.find(l => l.id === L.layoutId) || {}).name : null;
+    await api("POST", "/api/lamps/show", { colors: L.colors, store, name: named });
     L.entered = true;
     toast(store ? "Stored on the controller" : `Sent ${plural(L.count, "bulb")} to the lights`);
   } catch (e) { toast(e.message, true); }
@@ -271,7 +272,7 @@ async function openLayout(id) {
 async function showLayout(id) {
   try {
     const l = await api("GET", `/api/lamps/layouts/${id}`);
-    await api("POST", "/api/lamps/show", { colors: l.colors.slice(0, L.count) });
+    await api("POST", "/api/lamps/show", { colors: l.colors.slice(0, L.count), name: l.name });
     L.entered = true; toast(`Showing ${l.name}`);
   } catch (e) { toast(e.message, true); }
 }

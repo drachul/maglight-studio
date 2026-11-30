@@ -58,7 +58,7 @@ function folderNode(f, patterns) {
 function fillPatterns(list, patterns) {
   list.replaceChildren(...patterns.map(p => {
     const play = el("button", { class: "ghost play", type: "button", title: "Play on the house", "aria-label": `Play ${p.name} on the house`,
-      onclick: async e => { e.stopPropagation(); try { await api("POST", `/api/patterns/${p.id}/play`); toast(`Playing ${p.name}`); } catch (err) { toast(err.message, true); } } }, "Play");
+      onclick: async e => { e.stopPropagation(); try { await api("POST", `/api/patterns/${p.id}/play`); toast(`Playing ${p.name}`); loadNow(); } catch (err) { toast(err.message, true); } } }, "Play");
     const row = el("li", { class: "prow" + (state.current && state.current.id === p.id ? " active" : ""), tabindex: "0",
       onclick: () => openPattern(p.id), onkeydown: e => { if (e.key === "Enter") openPattern(p.id); } },
       el("div", {}, el("div", { class: "pname" }, p.name, p.export ? el("span", { class: "ha-dot", title: "Included in Home Assistant export" }) : ""), strip(p.colors)),
@@ -83,6 +83,7 @@ function newPattern() {
 }
 function load(p) {
   state.current = structuredClone(p);
+  $("#stageNow").hidden = true;
   state.sel = -1;
   $("#emptyEditor").hidden = true; $("#form").hidden = false;
   $("#name").value = p.name; $("#folder").value = p.folder;
@@ -182,7 +183,7 @@ async function del() {
   if (!c.id || !confirm(`Delete "${c.name}"? This can't be undone.`)) return;
   await api("DELETE", `/api/patterns/${c.id}`);
   state.folderCache = {}; setDirty(false);
-  state.current = null; preview.set(null);
+  state.current = null; preview.set(null); showNow();
   $("#form").hidden = true; $("#emptyEditor").hidden = false;
   renderLibrary(); toast("Deleted");
 }
@@ -254,7 +255,51 @@ async function initPatterns(meta) {
   $("#openHA").onclick = openHA; $("#haWrite").onclick = writeHA; $("#importBtn").onclick = importLibrary;
   window.addEventListener("beforeunload", e => { if (state.dirty) e.preventDefault(); });
   await renderLibrary();
-  // show something on the roofline before a pattern is picked
-  preview.set({ effect: 5, speed: 3, direction: 0, brightness: 255, bg: [0, 0, 0, 0],
-                colors: [[255, 190, 90, 0, 255], [255, 120, 40, 0, 200], [255, 230, 180, 0, 255]] });
+  // show something on the roofline before a pattern is picked, then what the lights are doing
+  preview.set(PLACEHOLDER);
+  document.addEventListener("controller-settings", e => { now.live = e.detail; showNow(); });
+  loadNow();
+}
+
+// ---------- what the lights are showing (preview on load) ----------
+// The controller can't report its current effect, so the server returns what Studio last
+// sent or what Home Assistant last chose, whichever is newer. Power, brightness and speed
+// come live from the controller. Only used until a pattern is opened in the editor.
+const PLACEHOLDER = { effect: 5, speed: 3, direction: 0, brightness: 255, bg: [0, 0, 0, 0],
+  colors: [[255, 190, 90, 0, 255], [255, 120, 40, 0, 200], [255, 230, 180, 0, 255]] };
+const now = { current: null, live: null };
+async function loadNow() {
+  try { now.current = (await api("GET", "/api/device/current")).current; } catch { now.current = null; }
+  showNow();
+}
+function ago(t) {
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+function showNow() {
+  if (state.current) return;                       // the editor owns the preview now
+  const c = now.current, live = now.live && now.live.online ? now.live : null, note = $("#stageNow");
+  if (!c) { note.hidden = true; return; }
+  let p, what;
+  if (c.kind === "pattern") {
+    p = { ...c.pattern };
+    if (live && live.speed >= 1 && live.speed <= 10) p.speed = live.speed;
+    what = c.pattern.name ? `${c.pattern.folder ? c.pattern.folder + " / " : ""}${c.pattern.name}` : "an unsaved pattern";
+  } else if (c.kind === "solid") {
+    p = { lamps: [c.color] }; what = "a solid colour";
+  } else {
+    p = { lamps: c.colors }; what = c.name ? `the layout ${c.name}` : "an individual-lights layout";
+  }
+  if (live) p.brightness = live.brightness;
+  const off = live && live.power === false;
+  preview.set(off ? null : p);
+  const from = c.source === "home_assistant" ? "chosen in Home Assistant" : "sent from Studio";
+  note.replaceChildren(off ? `Lights are off. Last showing ${what}, ${from} ${ago(c.at)}.`
+                           : `Now showing: ${what} (${from} ${ago(c.at)}).`);
+  if (c.kind === "pattern" && c.pattern.id)
+    note.append(el("button", { type: "button", class: "ghost", onclick: () => openPattern(c.pattern.id) }, "Edit"));
+  note.hidden = false;
 }
