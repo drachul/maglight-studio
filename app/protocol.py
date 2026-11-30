@@ -37,8 +37,9 @@ def crc8_maxim(data: bytes) -> int:
     return crc
 
 
-def frame(tag: str, content_hex: str = "") -> str:
-    if len(content_hex) < 16:
+def frame(tag: str, content_hex: str = "", pad: bool = True) -> str:
+    """pad=False for the app's variable-length commands (setContentStr(false, ...))."""
+    if pad and len(content_hex) < 16:
         content_hex += "0" * (16 - len(content_hex))
     body = "AA" + tag + content_hex
     return body + format(crc8_maxim(bytes.fromhex(body)), "02x")
@@ -131,3 +132,89 @@ def rgbw_cmd(r, g, b, w=0) -> str:
 
 def save_cmd() -> str:
     return frame("E5", "00")
+
+
+# ---------------- general control / settings ----------------
+# Command tags from the app's CmdGouly. All go to dp 101 like the scene command.
+COLOUR_ORDERS = ["RGB", "RBG", "GRB", "GBR", "BRG", "BGR"]
+IC_TYPES = ["WS2811", "UCS1903", "UCS2903", "UCS2904", "TM1812", "TM1814", "TM1914", "SK6812 (RGBW)",
+            "SK6812", "GS8208", "SM16703", "WS2801", "DMX512", "DMX512 (RGBW)", "UCS7604", "WS2814", "WS2815"]
+MAX_LAMPS = 2048
+LAMP_CHUNK = 25          # the app sends at most 25 bulbs per packet
+
+
+def _w(v) -> str:
+    return format(max(0, min(0xFFFF, int(v))), "04x")
+
+
+def brightness_cmd(v) -> str:          # overall brightness 0-255
+    return frame("F3", _b(clamp(v, 0, 255)))
+
+
+def speed_cmd(v) -> str:               # effect speed, same scale as patterns
+    return frame("F4", _b(clamp(v, 1, MAX_SPEED)))
+
+
+def colour_order_cmd(i) -> str:
+    return frame("F7", _b(clamp(i, 0, len(COLOUR_ORDERS) - 1)))
+
+
+def lamp_count_cmd(n) -> str:
+    return frame("F8", _w(clamp(n, 1, MAX_LAMPS)))
+
+
+def ic_type_cmd(i) -> str:
+    return frame("FA", _b(clamp(i, 0, len(IC_TYPES) - 1)))
+
+
+def query_status_cmd() -> str:
+    return frame("FC", "00")
+
+
+def query_version_cmd() -> str:
+    return frame("EF", "00")
+
+
+def restart_cmd() -> str:
+    return frame("AF", "00")
+
+
+def parse_status(h: str):
+    """'bbfc' reply to FC: power, brightness, speed, colour order, count, white, IC type."""
+    if not h or not h.lower().startswith("bbfc") or len(h) < 22:
+        return None
+    b = bytes.fromhex(h)
+    return {"power": bool(b[2]), "brightness": b[3], "speed": b[4], "colour_order": b[5],
+            "count": (b[6] << 8) | b[7], "white_channel": bool(b[8]), "ic_type": b[9],
+            "password_set": bool(b[10]) if len(b) > 10 else False}
+
+
+# ---------------- individual bulbs ("custom mode" in the app) ----------------
+def _lamp_rgbw(c) -> str:
+    """[r,g,b,w,brightness] -> 4 bytes, brightness folded in (as the app does)."""
+    c = list(c) + [0, 0, 0, 0, 255][len(c):]
+    k = clamp(c[4], 0, 255) / 255
+    return "".join(_b(clamp(x, 0, 255) * k) for x in c[:4])
+
+
+def enter_custom_cmd() -> str:         # E7 0000: switch the controller to per-bulb mode
+    return frame("E7", _w(0))
+
+
+def lamps_cmds(items):
+    """E8 packets that set specific bulbs: items = [(index, [r,g,b,w,bri]), ...]."""
+    items = [(clamp(i, 0, MAX_LAMPS - 1), c) for i, c in items]
+    out = []
+    for k in range(0, len(items), LAMP_CHUNK):
+        out.append(frame("E8", "".join(_w(i) + _lamp_rgbw(c) for i, c in items[k:k + LAMP_CHUNK]), pad=False))
+    return out
+
+
+def layout_cmds(colors, save=False):
+    """Whole-strip packets: EB (show) or E5 (store on controller) <start:2><n:1><rgbw * n>."""
+    tag = "E5" if save else "EB"
+    out = []
+    for start in range(0, len(colors), LAMP_CHUNK):
+        part = colors[start:start + LAMP_CHUNK]
+        out.append(frame(tag, _w(start) + _b(len(part)) + "".join(_lamp_rgbw(c) for c in part), pad=False))
+    return out

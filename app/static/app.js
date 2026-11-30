@@ -1,57 +1,6 @@
-/* Maglight Studio UI */
-const $ = s => document.querySelector(s);
+/* Maglight Studio: Patterns tab (library + editor) */
 const state = { meta: null, folderCache: {}, openFolders: new Set(), current: null, sel: -1, dirty: false };
 const preview = new MaglightPreview.HousePreview($("#house"));
-
-// ---------- helpers ----------
-async function api(method, url, body) {
-  const opt = { method, headers: {} };
-  if (body instanceof FormData) opt.body = body;
-  else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
-  const r = await fetch(url, opt);
-  const text = await r.text();
-  let data; try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
-  if (!r.ok) throw new Error(data.detail || `${r.status} ${r.statusText}`);
-  return data;
-}
-let toastTimer;
-function toast(msg, error = false) {
-  const t = $("#toast");
-  t.textContent = msg; t.className = "toast show" + (error ? " error" : "");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "toast", error ? 6000 : 2500);
-}
-const hex2 = v => v.toString(16).padStart(2, "0");
-const rgbHex = (r, g, b) => "#" + hex2(r) + hex2(g) + hex2(b);
-const hexRgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
-const cssColor = c => { const [r, g, b] = MaglightPreview.toRGB(c); return `rgb(${r | 0},${g | 0},${b | 0})`; };
-function el(tag, attrs = {}, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
-  }
-  kids.flat().forEach(k => e.append(k instanceof Node ? k : document.createTextNode(k)));
-  return e;
-}
-function strip(colors) {
-  return el("div", { class: "strip", "aria-hidden": "true" },
-    colors.slice(0, 16).map(c => el("span", { style: `background:${cssColor(c)}` })));
-}
-
-// ---------- device ----------
-async function refreshDevice() {
-  const p = $("#devStatus");
-  try {
-    const s = await api("GET", "/api/device/status");
-    if (s.fake) { p.textContent = "Test mode (no controller)"; p.className = "pill"; }
-    else if (s.online) { p.textContent = s.dps && s.dps["20"] === false ? "Lights off" : "Lights on"; p.className = "pill ok"; }
-    else { p.textContent = "Lights unreachable"; p.className = "pill bad"; p.title = s.error || ""; }
-  } catch (e) { p.textContent = "Lights unreachable"; p.className = "pill bad"; }
-}
-async function power(on) {
-  try { await api("POST", "/api/device/power", { on }); toast(on ? "Lights on" : "Lights off"); refreshDevice(); }
-  catch (e) { toast(e.message, true); }
-}
 
 // ---------- library ----------
 async function renderLibrary() {
@@ -286,8 +235,8 @@ async function importLibrary() {
 }
 
 // ---------- wiring ----------
-async function init() {
-  state.meta = await api("GET", "/api/meta");
+async function initPatterns(meta) {
+  state.meta = meta;
   window.MAGLIGHT_SPACING = state.meta.spacing;
   $("#effect").replaceChildren(...state.meta.effects.map(e => el("option", { value: e.id }, e.name)));
   ["#name", "#folder", "#speed", "#brightness", "#bgColor", "#bgWhite", "#direction"].forEach(s => $(s).addEventListener("input", () => changed()));
@@ -302,13 +251,10 @@ async function init() {
   $("#export").addEventListener("change", toggleExport);
   $("#newPattern").onclick = newPattern;
   let st; $("#search").addEventListener("input", () => { clearTimeout(st); st = setTimeout(renderLibrary, 200); });
-  $("#powerOn").onclick = () => power(true); $("#powerOff").onclick = () => power(false);
   $("#openHA").onclick = openHA; $("#haWrite").onclick = writeHA; $("#importBtn").onclick = importLibrary;
   window.addEventListener("beforeunload", e => { if (state.dirty) e.preventDefault(); });
   await renderLibrary();
-  refreshDevice(); setInterval(refreshDevice, 30000);
   // show something on the roofline before a pattern is picked
   preview.set({ effect: 5, speed: 3, direction: 0, brightness: 255, bg: [0, 0, 0, 0],
                 colors: [[255, 190, 90, 0, 255], [255, 120, 40, 0, 200], [255, 230, 180, 0, 255]] });
 }
-init().catch(e => toast(e.message, true));

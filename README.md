@@ -7,6 +7,18 @@ Home Assistant through Tuya Local.
 > An independent, unofficial project. It isn't affiliated with, endorsed by, or supported
 > by Magnificent Lighting or Tuya. See [Disclaimer](#disclaimer).
 
+The UI has three tabs:
+
+- **Control** (default): power, overall brightness, effect speed, solid colour with presets, the controller's
+  live settings (bulb count, colour order, chip type, firmware), controller setup and restart.
+- **Individual lights:** select bulbs (click, Shift+click range, drag, "every N on/M off", typed ranges,
+  same colour), colour them, blend across a selection, undo/redo. Save selections as named **groups**, and
+  every bulb's colour as named **layouts**. **Live** sends each change straight away; a layout can also be
+  stored on the controller so it survives a power cycle.
+- **Patterns:** the pattern library and editor described below.
+
+Pattern features:
+
 - **Library:** your own patterns, plus the saved patterns from the Magnificent app if you import your copy of its library, organised in folders.
 - **Editor:** effect, direction or spacing, speed (1–10), brightness, background, and up to 16 colours (RGB + white channel + per-colour brightness), with an animated roofline preview in the browser. The preview approximates the effect; the real controller may differ.
 - **Try on house:** sends the pattern straight to the controller without saving it.
@@ -45,6 +57,9 @@ Both files are regenerated on every export, so don't hand-edit them. HACS update
 
 - There's no login. Run it on your home network only.
 - Commands go to Tuya dp 101 as base64-encoded raw bytes (`AA F6 …` + CRC-8/MAXIM); see `app/protocol.py`.
+  Individual bulbs use the app's "custom mode" commands: `E7` enter, `E8` set listed bulbs, `EB` show a
+  whole layout, `E5` store it (25 bulbs per packet). Settings use `F3` brightness, `F4` speed, `F7` colour
+  order, `F8` bulb count, `FA` chip type, `FC` status query, `AF` restart.
 - `MAGLIGHT_FAKE=1` runs the UI without a controller (commands are only logged).
 
 ## Running without Docker

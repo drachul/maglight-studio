@@ -171,3 +171,113 @@ class Library:
             self.con.commit()
         src.close()
         return n
+
+
+LAMP_SCHEMA = """
+CREATE TABLE IF NOT EXISTS lamp_groups (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    name    TEXT NOT NULL,
+    lamps   TEXT NOT NULL,          -- JSON [bulb index, ...] (0-based)
+    sort    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS lamp_layouts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    colors      TEXT NOT NULL,      -- JSON [[r,g,b,w,brightness], ...], one per bulb
+    updated_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+def _color(c):
+    c = list(c or []) + [0, 0, 0, 0, 255][len(c or []):]
+    return [protocol.clamp(x, 0, 255) for x in c[:5]]
+
+
+class Lamps:
+    """Saved bulb groups and whole-strip layouts for the individual lights tab."""
+
+    def __init__(self, lib: Library):
+        self.con, self.lock = lib.con, lib.lock
+        self.con.executescript(LAMP_SCHEMA)
+        self.con.commit()
+
+    # ---------- settings ----------
+    def get_setting(self, key, default=None):
+        r = self.con.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return json.loads(r[0]) if r else default
+
+    def set_setting(self, key, value):
+        with self.lock:
+            self.con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+            self.con.commit()
+
+    # ---------- groups ----------
+    def _group(self, r):
+        return {"id": r["id"], "name": r["name"], "lamps": json.loads(r["lamps"])}
+
+    def groups(self):
+        return [self._group(r) for r in self.con.execute("SELECT * FROM lamp_groups ORDER BY sort, id")]
+
+    def group(self, gid):
+        r = self.con.execute("SELECT * FROM lamp_groups WHERE id = ?", (gid,)).fetchone()
+        return self._group(r) if r else None
+
+    def save_group(self, data, gid=None):
+        name = clean(data.get("name")) or "Group"
+        lamps = sorted({protocol.clamp(i, 0, protocol.MAX_LAMPS - 1) for i in data.get("lamps") or []})
+        with self.lock:
+            if gid is None:
+                gid = self.con.execute(
+                    "INSERT INTO lamp_groups (name, lamps, sort) VALUES (?, ?, "
+                    "(SELECT COALESCE(max(sort), 0) + 1 FROM lamp_groups))", (name, json.dumps(lamps))).lastrowid
+            else:
+                self.con.execute("UPDATE lamp_groups SET name=?, lamps=? WHERE id=?",
+                                 (name, json.dumps(lamps), gid))
+            self.con.commit()
+        return self.group(gid)
+
+    def delete_group(self, gid):
+        with self.lock:
+            self.con.execute("DELETE FROM lamp_groups WHERE id = ?", (gid,))
+            self.con.commit()
+
+    # ---------- layouts ----------
+    def _layout(self, r, full=True):
+        d = {"id": r["id"], "name": r["name"], "updated_at": r["updated_at"]}
+        cols = json.loads(r["colors"])
+        d["count"] = len(cols)
+        if full:
+            d["colors"] = cols
+        else:   # a short preview strip for lists
+            step = max(1, len(cols) // 32)
+            d["preview"] = cols[::step][:32]
+        return d
+
+    def layouts(self):
+        return [self._layout(r, False) for r in self.con.execute("SELECT * FROM lamp_layouts ORDER BY name COLLATE NOCASE")]
+
+    def layout(self, lid):
+        r = self.con.execute("SELECT * FROM lamp_layouts WHERE id = ?", (lid,)).fetchone()
+        return self._layout(r) if r else None
+
+    def save_layout(self, data, lid=None):
+        name = clean(data.get("name")) or "Untitled layout"
+        colors = [_color(c) for c in (data.get("colors") or [])[:protocol.MAX_LAMPS]]
+        if not colors:
+            raise ValueError("layout has no bulbs")
+        with self.lock:
+            if lid is None:
+                lid = self.con.execute("INSERT INTO lamp_layouts (name, colors, updated_at) VALUES (?, ?, ?)",
+                                       (name, json.dumps(colors), time.time())).lastrowid
+            else:
+                self.con.execute("UPDATE lamp_layouts SET name=?, colors=?, updated_at=? WHERE id=?",
+                                 (name, json.dumps(colors), time.time(), lid))
+            self.con.commit()
+        return self.layout(lid)
+
+    def delete_layout(self, lid):
+        with self.lock:
+            self.con.execute("DELETE FROM lamp_layouts WHERE id = ?", (lid,))
+            self.con.commit()

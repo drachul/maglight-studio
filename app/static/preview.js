@@ -310,7 +310,7 @@
     }
     draw(t) {
       const { ctx } = this;
-      if (!this.w || !this.bg) return;
+      if (!this.w || !this.bg || !this.canvas.offsetParent) return;   // hidden tab: skip
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = "source-over";
       ctx.drawImage(this.bg, 0, 0);

@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import ha_export, protocol
-from .db import Library
+from .db import Lamps, Library
 from .device import Device
 
 logging.basicConfig(level=logging.INFO)
@@ -18,6 +18,7 @@ log = logging.getLogger("maglight")
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 lib = Library(os.path.join(DATA_DIR, "library.db"))
+lamps = Lamps(lib)
 dev = Device()
 ha = ha_export.HAExporter()
 
@@ -44,6 +45,8 @@ def meta():
         "max_speed": protocol.MAX_SPEED, "max_colors": protocol.MAX_COLORS,
         "device": {"configured": dev.configured, "fake": dev.fake, "ip": dev.ip},
         "ha": ha.info(), "library_count": lib.count(),
+        "colour_orders": protocol.COLOUR_ORDERS, "ic_types": protocol.IC_TYPES,
+        "max_lamps": protocol.MAX_LAMPS, "lamp_count": lamps.get_setting("lamp_count", 150),
     }
 
 
@@ -175,6 +178,182 @@ def power(body: dict = Body(...)):
 @app.get("/api/device/status")
 def status():
     return dev.status()
+
+
+def _send(*cmds, gap=0.3):
+    try:
+        dev.send_many(list(cmds), gap=gap)
+    except RuntimeError as e:
+        _err(e)
+    return {"ok": True, "hex": list(cmds)}
+
+
+def _int(body, key, lo, hi):
+    """A whole number in [lo, hi]; out-of-range values are refused, not clamped, since some
+    of these (bulb count, chip type) are saved on the controller."""
+    try:
+        v = body[key]
+        if isinstance(v, bool) or int(v) != v or not lo <= v <= hi:
+            raise ValueError
+        return int(v)
+    except (KeyError, TypeError, ValueError):
+        _err(f"'{key}' must be a whole number from {lo} to {hi}")
+
+
+@app.get("/api/device/settings")
+def device_settings():
+    """Live controller settings (FC status query). Remembers the bulb count."""
+    st = dev.settings()
+    if st.get("online") and st.get("count") and not st.get("fake"):
+        lamps.set_setting("lamp_count", st["count"])
+    st["saved_count"] = lamps.get_setting("lamp_count", 150)
+    return st
+
+
+@app.post("/api/device/brightness")
+def device_brightness(body: dict = Body(...)):
+    return _send(protocol.brightness_cmd(_int(body, "value", 0, 255)))
+
+
+@app.post("/api/device/speed")
+def device_speed(body: dict = Body(...)):
+    return _send(protocol.speed_cmd(_int(body, "value", 1, protocol.MAX_SPEED)))
+
+
+@app.post("/api/device/color")
+def device_color(body: dict = Body(...)):
+    """Whole strip in one solid colour: {"color": [r, g, b, w]}."""
+    c = (list(body.get("color") or []) + [0, 0, 0, 0])[:4]
+    try:
+        dev.send_command(protocol.rgbw_cmd(*[protocol.clamp(x, 0, 255) for x in c]))
+    except RuntimeError as e:
+        _err(e)
+    return {"ok": True}
+
+
+@app.post("/api/device/config")
+def device_config(body: dict = Body(...)):
+    """Controller setup: any of colour_order, ic_type, count. Saved on the controller (E5)."""
+    cmds = []
+    if "colour_order" in body:
+        cmds.append(protocol.colour_order_cmd(_int(body, "colour_order", 0, len(protocol.COLOUR_ORDERS) - 1)))
+    if "ic_type" in body:
+        cmds.append(protocol.ic_type_cmd(_int(body, "ic_type", 0, len(protocol.IC_TYPES) - 1)))
+    if "count" in body:
+        n = _int(body, "count", 1, protocol.MAX_LAMPS)
+        cmds.append(protocol.lamp_count_cmd(n))
+        lamps.set_setting("lamp_count", n)
+    if not cmds:
+        _err("nothing to change")
+    return _send(*cmds, protocol.save_cmd(), gap=0.7)
+
+
+@app.post("/api/device/restart")
+def device_restart():
+    return _send(protocol.restart_cmd())
+
+
+# ---------------- individual bulbs ----------------
+def _colors(raw):
+    return [(list(c or []) + [0, 0, 0, 0, 255])[:5] for c in (raw or [])]
+
+
+@app.post("/api/lamps/count")
+def lamps_count(body: dict = Body(...)):
+    """Bulb count used by the lights tab (without changing the controller)."""
+    n = _int(body, "count", 1, protocol.MAX_LAMPS)
+    lamps.set_setting("lamp_count", n)
+    return {"count": n}
+
+
+@app.post("/api/lamps/enter")
+def lamps_enter():
+    """Put the controller in per-bulb mode (the app does this when opening its editor)."""
+    return _send(protocol.enter_custom_cmd())
+
+
+@app.post("/api/lamps/set")
+def lamps_set(body: dict = Body(...)):
+    """Change specific bulbs now: {"items": [[index, [r,g,b,w,bri]], ...], "enter": bool}."""
+    try:
+        items = [(int(i), (list(c) + [0, 0, 0, 0, 255])[:5]) for i, c in body.get("items") or []]
+    except (TypeError, ValueError):
+        _err("items must be [index, colour] pairs")
+    if not items:
+        _err("no bulbs given")
+    cmds = ([protocol.enter_custom_cmd()] if body.get("enter") else []) + protocol.lamps_cmds(items)
+    return _send(*cmds, gap=0.15)
+
+
+@app.post("/api/lamps/show")
+def lamps_show(body: dict = Body(...)):
+    """Show a whole layout: {"colors": [[r,g,b,w,bri], ...], "store": bool}.
+    store=True also saves it on the controller so it comes back after a power cycle."""
+    colors = _colors(body.get("colors"))[:protocol.MAX_LAMPS]
+    if not colors:
+        _err("no bulbs given")
+    cmds = [protocol.enter_custom_cmd(), *protocol.layout_cmds(colors, save=bool(body.get("store")))]
+    return _send(*cmds)
+
+
+@app.get("/api/lamps/groups")
+def lamp_groups():
+    return lamps.groups()
+
+
+@app.post("/api/lamps/groups")
+def lamp_group_create(body: dict = Body(...)):
+    return lamps.save_group(body)
+
+
+@app.put("/api/lamps/groups/{gid}")
+def lamp_group_update(gid: int, body: dict = Body(...)):
+    if not lamps.group(gid):
+        raise HTTPException(404, "not found")
+    return lamps.save_group(body, gid)
+
+
+@app.delete("/api/lamps/groups/{gid}")
+def lamp_group_delete(gid: int):
+    lamps.delete_group(gid)
+    return {"ok": True}
+
+
+@app.get("/api/lamps/layouts")
+def lamp_layouts():
+    return lamps.layouts()
+
+
+@app.get("/api/lamps/layouts/{lid}")
+def lamp_layout(lid: int):
+    l = lamps.layout(lid)
+    if not l:
+        raise HTTPException(404, "not found")
+    return l
+
+
+@app.post("/api/lamps/layouts")
+def lamp_layout_create(body: dict = Body(...)):
+    try:
+        return lamps.save_layout(body)
+    except ValueError as e:
+        _err(e)
+
+
+@app.put("/api/lamps/layouts/{lid}")
+def lamp_layout_update(lid: int, body: dict = Body(...)):
+    if not lamps.layout(lid):
+        raise HTTPException(404, "not found")
+    try:
+        return lamps.save_layout(body, lid)
+    except ValueError as e:
+        _err(e)
+
+
+@app.delete("/api/lamps/layouts/{lid}")
+def lamp_layout_delete(lid: int):
+    lamps.delete_layout(lid)
+    return {"ok": True}
 
 
 # ---------------- Home Assistant ----------------

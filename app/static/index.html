@@ -10,17 +10,162 @@
 <body>
 <header class="bar">
   <h1 class="brand">Maglight Studio</h1>
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <a id="t-control" class="tab" role="tab" href="#control" aria-controls="tab-control">Control</a>
+    <a id="t-lights" class="tab" role="tab" href="#lights" aria-controls="tab-lights">Individual lights</a>
+    <a id="t-patterns" class="tab" role="tab" href="#patterns" aria-controls="tab-patterns">Patterns</a>
+  </nav>
   <div class="bar-right">
     <span id="devStatus" class="pill" title="Controller status">Checking lights…</span>
-    <div class="seg" role="group" aria-label="Power">
-      <button id="powerOn" class="ghost">On</button>
-      <button id="powerOff" class="ghost">Off</button>
-    </div>
     <button id="openHA" class="ghost">Home Assistant</button>
   </div>
 </header>
 
-<main class="layout">
+<main class="tabs-main">
+<!-- ===================== General control ===================== -->
+<section id="tab-control" class="tab-panel control" role="tabpanel" aria-labelledby="t-control" hidden>
+  <div class="cards">
+    <article class="card power-card">
+      <h2>Power</h2>
+      <div class="seg power-seg" role="group" aria-label="Power">
+        <button id="powerOn" type="button" aria-pressed="false">On</button>
+        <button id="powerOff" type="button" aria-pressed="false">Off</button>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2>Brightness <output id="gBriOut" class="muted"></output></h2>
+      <input id="gBri" type="range" min="0" max="255" step="1" aria-label="Overall brightness">
+      <div class="chips">
+        <button type="button" class="ghost chip" data-bri="26">10%</button>
+        <button type="button" class="ghost chip" data-bri="64">25%</button>
+        <button type="button" class="ghost chip" data-bri="128">50%</button>
+        <button type="button" class="ghost chip" data-bri="191">75%</button>
+        <button type="button" class="ghost chip" data-bri="255">100%</button>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2>Effect speed <output id="gSpeedOut" class="muted"></output></h2>
+      <input id="gSpeed" type="range" min="1" max="10" step="1" aria-label="Effect speed">
+      <p class="muted small">Changes the speed of whatever effect is playing.</p>
+    </article>
+
+    <article class="card">
+      <h2>Solid colour</h2>
+      <div class="solid-row">
+        <input id="gColor" type="color" value="#ffb050" aria-label="Colour">
+        <label class="grow">White channel <output id="gWhiteOut"></output>
+          <input id="gWhite" type="range" min="0" max="255" value="0"></label>
+        <button id="gColorSend" class="primary">Set</button>
+      </div>
+      <div id="gPresets" class="presets" aria-label="Colour presets"></div>
+    </article>
+  </div>
+
+  <article id="gController" class="card wide locked">
+    <div class="card-head">
+      <h2>Controller <span id="gLockState" class="lock-badge">Locked</span></h2>
+      <button id="gLock" class="ghost" aria-controls="gBody" aria-expanded="false">Unlock</button>
+    </div>
+    <p id="gLockedNote" class="muted small">Status and setup are locked. Unlock to read them from the controller and make changes.</p>
+    <div id="gBody" hidden>
+      <div class="card-head">
+        <h3>Status</h3>
+        <button id="gRefresh" class="ghost small-btn">Read again</button>
+      </div>
+      <dl id="gInfo" class="info"></dl>
+      <div class="setup">
+        <h3>Setup</h3>
+        <p class="muted small">These change how the controller drives the bulbs, and are saved on the controller. Wrong values make the lights show the wrong colours or stop part-way, so only change them if you know what your installation uses.</p>
+        <div class="grid">
+          <label>Number of bulbs
+            <input id="gCount" type="number" min="1" max="2048" inputmode="numeric">
+          </label>
+          <label>Colour order
+            <select id="gOrder"></select>
+          </label>
+          <label>Bulb chip (IC type)
+            <select id="gIC"></select>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="gConfigSave" class="primary">Save to controller</button>
+          <button id="gRestart" class="ghost danger">Restart controller</button>
+        </div>
+      </div>
+    </div>
+  </article>
+</section>
+
+<!-- ===================== Individual lights ===================== -->
+<section id="tab-lights" class="tab-panel lights" role="tabpanel" aria-labelledby="t-lights" hidden>
+  <aside class="side" aria-label="Groups and layouts">
+    <section class="side-block">
+      <div class="side-head"><h2>Groups</h2>
+        <button id="lGroupNew" class="ghost small-btn" title="Save the selected bulbs as a group">Save selection</button></div>
+      <ul id="lGroups" class="glist"></ul>
+    </section>
+    <section class="side-block">
+      <div class="side-head"><h2>Layouts</h2>
+        <button id="lLayoutNew" class="ghost small-btn" title="Save every bulb's colour as a layout">Save current</button></div>
+      <ul id="lLayouts" class="glist"></ul>
+    </section>
+  </aside>
+
+  <div class="lights-main">
+    <div class="ltoolbar">
+      <label class="inline">Bulbs <input id="lCount" type="number" min="1" max="2048" inputmode="numeric"></label>
+      <label class="inline">Per row <select id="lPerRow"><option>25</option><option selected>50</option><option>100</option></select></label>
+      <label class="check inline" title="Send each change to the lights straight away"><input id="lLive" type="checkbox" checked> Live</label>
+      <span class="grow"></span>
+      <button id="lUndo" class="ghost" disabled title="Undo (Ctrl+Z)">Undo</button>
+      <button id="lRedo" class="ghost" disabled title="Redo (Ctrl+Shift+Z)">Redo</button>
+      <button id="lSend" class="primary" title="Send every bulb to the lights">Send all to lights</button>
+    </div>
+
+    <div class="lselect">
+      <span id="lSelCount" class="muted">Nothing selected</span>
+      <button id="lAll" class="ghost small-btn">All</button>
+      <button id="lNone" class="ghost small-btn">None</button>
+      <button id="lInvert" class="ghost small-btn">Invert</button>
+      <button id="lSimilar" class="ghost small-btn" title="Add every bulb with the same colour as a selected one">Same colour</button>
+      <span class="sep" aria-hidden="true"></span>
+      <label class="inline">Every <input id="lEveryOn" type="number" min="1" max="50" value="1" aria-label="Bulbs on"> on,
+        <input id="lEveryOff" type="number" min="0" max="50" value="1" aria-label="Bulbs off"> off</label>
+      <button id="lEvery" class="ghost small-btn">Select</button>
+      <span class="sep" aria-hidden="true"></span>
+      <label class="inline">Bulbs <input id="lRange" placeholder="1-20, 40" aria-label="Bulb numbers or ranges"></label>
+      <button id="lRangeGo" class="ghost small-btn">Select</button>
+    </div>
+
+    <div id="lStrip" class="lstrip" role="grid" aria-label="Bulbs. Click to select, Shift+click for a range, drag to paint a selection." tabindex="0"></div>
+    <p class="muted small">Click a bulb to select it, Shift+click to select a range, drag across bulbs to select several, Ctrl/⌘+click to add or remove one.</p>
+
+    <fieldset class="lpaint">
+      <legend>Colour for selected bulbs</legend>
+      <div class="solid-row">
+        <input id="lColor" type="color" value="#ffffff" aria-label="Colour">
+        <label class="grow">White channel <output id="lWhiteOut"></output><input id="lWhite" type="range" min="0" max="255" value="0"></label>
+        <label class="grow">Brightness <output id="lBriOut"></output><input id="lBri" type="range" min="0" max="255" value="255"></label>
+      </div>
+      <div id="lPresets" class="presets"></div>
+      <div class="actions">
+        <button id="lApply" class="primary">Apply to selected</button>
+        <button id="lOff" class="ghost">Turn selected off</button>
+        <button id="lGradient" class="ghost" title="Fade from the first to the last selected bulb's colour">Blend across selection</button>
+        <button id="lClear" class="ghost danger">Clear all bulbs</button>
+      </div>
+    </fieldset>
+    <details class="setup">
+      <summary>Store on controller</summary>
+      <p class="muted small">Sends this layout and saves it in the controller, so it comes back after the lights are switched off and on (the app's “save” for custom layouts).</p>
+      <button id="lStore" class="ghost">Store on controller</button>
+    </details>
+  </div>
+</section>
+
+<section id="tab-patterns" class="tab-panel layout" role="tabpanel" aria-labelledby="t-patterns" hidden>
   <aside class="library" aria-label="Pattern library">
     <div class="lib-tools">
       <input id="search" type="search" placeholder="Search patterns" aria-label="Search patterns">
@@ -97,6 +242,7 @@
       <details class="cmd"><summary>Controller command</summary><code id="cmdHex"></code></details>
     </form>
   </section>
+</section>
 </main>
 
 <dialog id="haDialog" aria-labelledby="haTitle">
@@ -122,6 +268,10 @@
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="/static/preview.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/control.js"></script>
+<script src="/static/lights.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/main.js"></script>
 </body>
 </html>
