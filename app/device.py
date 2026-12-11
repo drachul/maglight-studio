@@ -51,6 +51,12 @@ class Device:
             self._set(20, True)
         return self._set(101, protocol.to_raw(cmd_hex))
 
+    def save(self):
+        """Store what the lights are showing now on the controller (E5 00). Until this is
+        sent, a restart or power dip brings back whatever was stored before, including
+        deleted timers."""
+        return self._set(101, protocol.to_raw(protocol.save_cmd()))
+
     def send_many(self, cmds, gap=0.3):
         """Send several dp 101 packets on one connection, spaced like the app does."""
         self.sent = (self.sent + [(101, c) for c in cmds])[-20:]

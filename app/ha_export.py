@@ -70,6 +70,13 @@ def tuya_local_yaml(patterns):
              "mapping": [{"dps_val": protocol.to_raw(protocol.scene_cmd(p)), "value": label}
                          for label, _, _, p in entries]},
         ]})
+    # Store what the lights are showing on the controller (E5 00), so it survives a
+    # restart or power dip. Only pressed by hand: playing a pattern doesn't store it.
+    entities.append({"entity": "button", "name": "Save to controller", "icon": "mdi:content-save",
+                     "category": "config", "dps": [
+        {"id": 101, "type": "string", "name": "button", "optional": True,
+         "mapping": [{"dps_val": protocol.to_raw(protocol.save_cmd()), "value": True}]},
+    ]})
     entities.append({"entity": "time", "translation_key": "timer", "category": "config", "dps": [
         {"id": 26, "type": "integer", "name": "second", "optional": True, "range": {"min": 0, "max": 86400}},
     ]})
@@ -180,10 +187,25 @@ class HAExporter:
                           headers={"Authorization": f"Bearer {self.token}"})
             r.raise_for_status()
             d = r.json()
-            if d.get("state") in (None, "", "unknown", "unavailable"):
-                return None
+            if d.get("state") in (None, "", "unknown", "unavailable") or " / " not in d["state"]:
+                # pressing "Save to controller" also writes dp 101, which can blank the select;
+                # fall back to the package's folder + pattern dropdowns
+                return self._dropdown_pick(httpx, timeout)
             at = datetime.fromisoformat(d["last_changed"].replace("Z", "+00:00")).timestamp()
             return {"label": d["state"], "at": at}
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _dropdown_pick(self, httpx, timeout):
+        from datetime import datetime
+        try:
+            h = {"Authorization": f"Bearer {self.token}"}
+            f = httpx.get(f"{self.url}/api/states/input_select.maglight_folder", timeout=timeout, headers=h).json()
+            p = httpx.get(f"{self.url}/api/states/input_select.maglight_pattern", timeout=timeout, headers=h).json()
+            if any(x.get("state") in (None, "", "unknown", "unavailable") for x in (f, p)):
+                return None
+            at = datetime.fromisoformat(p["last_changed"].replace("Z", "+00:00")).timestamp()
+            return {"label": f"{f['state']} / {p['state']}", "at": at}
         except Exception:  # noqa: BLE001
             return None
 

@@ -67,6 +67,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .card p { margin: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .power-seg { display: flex; }
+.power-card .keep-btn { margin-top: .9rem; width: 100%; }
 .power-seg button { flex: 1; padding: .8rem 1rem; font-size: 1.1rem; font-weight: 700; color: var(--muted); background: transparent; }
 .power-seg button[aria-pressed="true"] { background: var(--amber); color: var(--amber-ink); border-color: var(--amber);
   box-shadow: 0 0 16px -2px rgba(244, 184, 96, .6); }

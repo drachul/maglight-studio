@@ -180,6 +180,17 @@ def play_saved(pid: int):
     return play(p)
 
 
+@app.post("/api/device/save")
+def device_save():
+    """Store what the lights are showing now, so it comes back after a restart or power cut.
+    Nothing else Studio sends is stored (trying patterns doesn't change what comes back)."""
+    try:
+        dev.save()
+    except RuntimeError as e:
+        _err(e)
+    return {"ok": True}
+
+
 @app.post("/api/device/power")
 def power(body: dict = Body(...)):
     try:

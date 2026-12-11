@@ -26,6 +26,13 @@ const sendBrightness = debounce(async v => {
 const sendSpeed = debounce(async v => {
   try { await api("POST", "/api/device/speed", { value: v }); } catch (e) { toast(e.message, true); }
 }, 250);
+// Store what's showing on the controller (E5 00); nothing else Studio sends is stored.
+async function keepShowing() {
+  const b = $("#gKeep"); b.disabled = true;
+  try { await api("POST", "/api/device/save"); toast("Stored: this comes back after a restart"); }
+  catch (e) { toast(e.message, true); }
+  b.disabled = false;
+}
 async function sendSolid(rgbw) {
   try { await api("POST", "/api/device/color", { color: rgbw }); toast("Colour set"); refreshDevice(); }
   catch (e) { toast(e.message, true); }
@@ -117,6 +124,7 @@ function initControl(meta) {
   $("#gBri").value = 255; $("#gSpeed").value = 5; $("#gCount").value = meta.lamp_count;
   controlOutputs();
   $("#powerOn").onclick = () => setPower(true); $("#powerOff").onclick = () => setPower(false);
+  $("#gKeep").onclick = keepShowing;
   $("#gBri").addEventListener("input", () => { controlOutputs(); sendBrightness(+$("#gBri").value); });
   $$("[data-bri]").forEach(b => b.onclick = () => { $("#gBri").value = b.dataset.bri; controlOutputs(); sendBrightness(+b.dataset.bri); });
   $("#gSpeed").addEventListener("input", () => { controlOutputs(); sendSpeed(+$("#gSpeed").value); });
